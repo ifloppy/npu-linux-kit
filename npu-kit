@@ -3,6 +3,7 @@ set -eo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 cmd=${1:-help}
 shift || true
+if [[ "$cmd" == browser-test ]]; then exec bash scripts/browser-test.sh; fi
 if [[ "$cmd" == cameras || "$cmd" == choose ]]; then
   options=()
   for node in /sys/class/video4linux/video*; do
@@ -40,6 +41,7 @@ case "$cmd" in
   preview|test|virtual) exec python -u camera/live.py "$cmd" "$@" ;;
   *) echo 'npu-kit gui      Qt 控制面板
 npu-kit tray     仅显示托盘，摄像头和麦克风默认关闭
+npu-kit browser-test  用临时 Firefox 窗口测试已开启的虚拟摄像头（Wayland）
 npu-kit mic-test  合成噪声自检，不打开麦克风
 npu-kit mic <输入源名称> [1-100]  开启 NPU Mic，按 Ctrl+C 退出
 npu-kit cameras  列出摄像头

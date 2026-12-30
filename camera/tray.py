@@ -37,6 +37,7 @@ class Tray:
         self.item.setContextMenu(m)
         self.item.activated.connect(self.activate)
         self.video = m.addAction("虚拟摄像头")
+        self.browser = m.addAction("Firefox 本地测试", self.browser_test)
         self.share = m.addAction("会议画面窗口")
         self.share.triggered.connect(self.toggle_share)
         self.share.setCheckable(True)
@@ -103,6 +104,7 @@ class Tray:
         label="虚拟摄像头" if not video or stream.output else "仅预览（点击停止）"
         self.video.setText(label)
         self.video.setChecked(video)
+        self.browser.setEnabled(bool(stream and stream.output and w.go.isEnabled()))
         self.share.setChecked(w.meeting.isVisible())
         self.share.setEnabled(w.go.isEnabled())
         self.audio.setChecked(audio)
@@ -122,6 +124,12 @@ class Tray:
         self.item.setToolTip(f"NPU Camera\n{label} · {cam}\n麦克风 · {mic}")
         if not w.isVisible() and not w.quitting:
             w.save_settings()
+
+    def browser_test(self):
+        launcher = Path(__file__).resolve().parents[1] / "npu-kit"
+        ok, _ = QProcess.startDetached(str(launcher), ["browser-test"])
+        if not ok:
+            self.notify("无法启动测试，请在终端运行 npu-kit browser-test")
 
     def set_video(self,on):
         w=self.w

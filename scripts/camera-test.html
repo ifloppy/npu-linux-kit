@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:">
+<title>NPU Camera · 本地测试</title>
+<style>
+body{background:#0d1625;color:#e3edf8;font:16px system-ui;margin:5vh auto;width:min(92%,900px)}
+h1{font-size:25px} video{width:100%;aspect-ratio:16/9;background:#050a12;border-radius:12px}
+button{color:#081825;background:#69e3bf;border:0;border-radius:8px;font:bold 16px system-ui;padding:.7em 1.4em;cursor:pointer}
+p{color:#b4c6dc} #status{color:#69e3bf}
+</style>
+<h1>NPU Camera · Firefox 本地测试</h1>
+<p>点击开始后，在 Firefox 提示中选择 NPU Camera 并允许访问。仅本地预览，不录制音视频。</p>
+<video muted autoplay playsinline></video>
+<p id="status" role="status">等待开始</p>
+<button>开始测试</button>
+<script>
+const video=document.querySelector('video'), button=document.querySelector('button'), msg=document.querySelector('#status')
+let stream, timer
+function stop(){
+  clearInterval(timer)
+  stream?.getTracks().forEach(t=>t.stop())
+  stream=null
+  video.srcObject=null
+  button.textContent='开始测试'
+  msg.textContent='预览已停止'
+}
+button.onclick=async()=>{
+  if(stream){stop();return}
+  button.disabled=true
+  try{
+    const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput')
+    if(devices.length!==1)throw Error('请通过 ./npu-kit browser-test 启动，并保持虚拟摄像头开启')
+    stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})
+    const track=stream.getVideoTracks()[0]
+    if(!track.label.includes('NPU Camera'))throw Error('未找到 NPU Camera')
+    track.onended=stop
+    video.srcObject=stream
+    await video.play()
+    button.textContent='停止测试'
+    function update(){
+      msg.textContent=track.label+'　'+video.videoWidth+' × '+video.videoHeight+'　已接收 '+video.getVideoPlaybackQuality().totalVideoFrames+' 帧'
+    }
+    update()
+    timer=setInterval(update,500)
+  }catch(e){stop();msg.textContent=e.message}
+  finally{button.disabled=false}
+}
+window.addEventListener('pagehide',stop)
+</script>
+</html>

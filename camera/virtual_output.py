@@ -5,6 +5,7 @@ import mmap
 import os
 import struct
 import cv2
+import pipewire_camera
 
 OUTPUT, MMAP = 2, 1
 S_FMT, S_PARM = 0xc0d05605, 0xc0cc5616
@@ -22,6 +23,8 @@ class VirtualCamera:
         return data
 
     def __init__(self, width, height, fps, device):
+        self.device = device
+        self.publisher = None
         self.buffers = []
         self.queued = 0
         self.size = width * height * 2
@@ -57,12 +60,14 @@ class VirtualCamera:
         self._ctl(QBUF, "IIIII40xI", index, OUTPUT, self.size, 0, 1, MMAP)
         if not self.queued:
             self._ctl(STREAMON, "I", OUTPUT)
+            self.publisher = pipewire_camera.publish(self.device)
         self.queued = min(self.queued + 1, len(self.buffers))
 
     def close(self):
         if self.fd is None:
             return
         try:
+            pipewire_camera.close(self.publisher)
             if self.queued:
                 self._ctl(STREAMOFF, "I", OUTPUT)
         finally:
