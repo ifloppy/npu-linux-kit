@@ -28,7 +28,7 @@ from aie.iron.controlflow import range_
 from aie.iron.kernels._common import _make_extern
 
 
-@iron.jit(aiecc_flags=["--alloc-scheme=basic-sequential"])
+@iron.jit
 def blur_plane(
     in_tensor: In,
     out_tensor: Out,
@@ -97,10 +97,9 @@ def blur_plane(
     )
 
     plane_ty = np.ndarray[(width * height,), np.dtype[np.uint8]]
-    rt = Runtime()
-    with rt.sequence(plane_ty, plane_ty) as (i_in, o_out):
-        rt.start(*workers)
-        rt.fill(of_in.prod(), i_in)
-        rt.drain(of_out.cons(), o_out, wait=True)
+    def sequence(i_in, o_out, in_prod, out_cons):
+        in_prod.fill(i_in)
+        out_cons.drain(o_out, wait=True)
 
-    return Program(iron.get_current_device(), rt).resolve_program()
+    rt = Runtime(sequence, [plane_ty, plane_ty, of_in.prod(), of_out.cons()])
+    return Program(iron.get_current_device(), rt, workers=workers).resolve_program()

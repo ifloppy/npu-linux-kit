@@ -25,8 +25,10 @@ _DESIGN = None                               # @iron.jit per-frame pipeline; set
 def npu_effect(frame_bgr, W, H, in_t, b_t, out_t):
     """One frame: BGR uint8 -> NPU effect -> BGR uint8."""
     rgba = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA).reshape(-1)          # H*W*4 uint8
-    in_t.numpy()[:] = rgba.view(np.int8)                                    # in-place into NPU tensor
-    _DESIGN(in_t, b_t, out_t, width=W, height=H)
+    with in_t.overwrite() as data:
+        data[:] = rgba.view(np.int8)
+    from fixed_kernel import fixed_kernel
+    fixed_kernel(_DESIGN, W, H, 3)(in_t, b_t, out_t)
     out_rgba = out_t.numpy().view(np.uint8).reshape(H, W, 4)
     return cv2.cvtColor(out_rgba, cv2.COLOR_RGBA2BGR)
 

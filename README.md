@@ -1,65 +1,49 @@
-<div align="center">
+# NPU Camera for Linux
 
-# 🧰 npu-linux-kit
+[中文使用说明](使用说明.md) · [Upstream documentation](UPSTREAM.md) · [License](LICENSE)
 
-**Practical applications for the AMD XDNA NPU on Linux** — the things the NPU is *actually* good at,
-in one kit. Built on the [open-xdna](https://github.com/Scottcjn/open-xdna) gen-1 (XDNA1 / Phoenix)
-bring-up.
+Linux x86-64 桌面摄像头特效与虚拟麦克风。这个分支在 [Scottcjn/npu-linux-kit](https://github.com/Scottcjn/npu-linux-kit) 基础上加入了中文 Qt 控制面板、托盘、摄像头切换、可调背景虚化、视线校正和可选 AMD XDNA2 加速。启动面板或托盘不会自动开始采集。
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
-[![Dual License: Commercial](https://img.shields.io/badge/License-Commercial-green.svg)](COMMERCIAL.md)
+## 安装 / Quick start
 
-</div>
-
----
-
-## Why
-
-AMD's NPU is underused on Linux: the official LLM stack targets XDNA2, and the NPU's real strengths
-(**low-power, conv/vision, batchable compute, offload**) aren't packaged into usable Linux apps. This
-kit does that — each module plays to a **measured** NPU strength, and the status of each is stated
-honestly (no "coming soon" dressed up as done).
-
-## Modules
-
-| Module | What it does | NPU fit | Status |
-|--------|--------------|---------|--------|
-| **[camera/](camera/)** | Real-time webcam effects → a **v4l2 virtual camera** (Zoom/OBS/browser) | conv/vision — its native strength | ✅ **working** (edge-stylize) |
-| camera/ — background blur | Sharp foreground + blurred background (real MODNet segmentation) | conv/CNN | ✅ **working** (clean CPU blur + real seg; NPU blur path experimental) |
-| **[embeddings/](embeddings/)** | Batch sentence/RAG embeddings, offloaded from CPU/iGPU | batchable matmul → amortizes dispatch | 🔬 candidate |
-| **[audio/](audio/)** | Wake-word / real-time denoise | the NPU's classic edge job | 🔬 candidate (untested) |
-| **[ggml-backend/](ggml-backend/)** | XDNA backend for ggml/llama.cpp | foundational enabler | 🚧 planned (biggest lift) |
-
-## Featured: camera effects (working today)
-
-Live webcam → NPU effect → virtual camera, **measured on a Ryzen 7 8845HS (XDNA1)**:
-
-- Full per-frame conv/colorspace pipeline: **220 FPS @1080p / 451 FPS @720p** (incl. host DMA round-trip).
-- In the live daemon the NPU effect adds **~2 ms/frame at ~6.6 W** — end-to-end is **camera-capture-bound**, never NPU-bound. So there's large headroom for heavier effects (segmentation).
-- Outputs to a **v4l2loopback** device — any app sees `NPU Camera`.
+Install Git, curl, [uv](https://docs.astral.sh/uv/), v4l-utils, PortAudio and the Qt desktop runtime libraries (OpenGL, EGL, xkbcommon and XCB including xcb-cursor). Use a normal user account. Keep the checkout in place.
 
 ```bash
-# (after the open-xdna NPU stack is up + this kit's requirements installed)
-sudo modprobe v4l2loopback video_nr=10 card_label="NPU Camera" exclusive_caps=1
-python3 camera/npu_camera_fps.py                                  # FPS feasibility gate
-python3 camera/npu_camera_daemon.py --loopback /dev/video10 --stream-frames 0   # live → virtual cam
-# then pick "NPU Camera" in Zoom/OBS/your browser
+git clone https://github.com/ifloppy/npu-linux-kit.git
+cd npu-linux-kit
+./install.sh
+./npu-kit gui
 ```
 
-## Requirements
+The default install uses a Python 3.12 virtual environment, CPU segmentation and blur, and optional CPU eye adjustment. Select the simulated video input to try it without a webcam. Use `./npu-kit tray` for background controls. The desktop entry and symlink in ~/.local/bin are optional (`--no-desktop`). To test without a display or camera, run `.venv/bin/python scripts/smoke.py`.
 
-A working **XDNA NPU stack** (XRT + amd/xdna-driver + IRON/mlir-aie + Peano) — see
-[open-xdna](https://github.com/Scottcjn/open-xdna) for the bring-up. Plus host deps:
-`pip install -r requirements.txt` (opencv-python-headless, pyvirtualcam, numpy, ml_dtypes) and
-`v4l2loopback` for the virtual camera.
+安装器会下载依赖、MODNet 和 MediaPipe 模型。模型和编译工具的下载地址与 SHA-256 见 [assets.tsv](scripts/assets.tsv)，请遵循各项目的许可。默认安装只提供 CPU 视频功能。选择动态测试图即可试用。升级前从托盘退出，执行 `git pull --ff-only` 后用原参数重跑安装器。
 
-## Honesty / scope
+## AMD Ryzen AI / 可选 NPU
 
-Verified on **XDNA1 (Phoenix)**, Ubuntu 25.10 / kernel 6.17. The **camera module is real and
-measured**; the other modules are marked candidate/planned and make **no working claims** until built.
-Research/community project, not a production stack.
+Tested locally on CachyOS with Ryzen AI 9 H 365 (XDNA2). Requires the amdxdna driver, read/write access to the accelerator, g++, unzip and a separately installed AMD Ryzen AI 1.9.0 Linux environment. AMD runtime binaries and compiled device caches are excluded. The installer expects this layout under /opt/ryzen-ai/1.9.0 or a custom root.
 
-## License
+- xrt/bin/xrt-smi, xrt/lib and xrt/python with Python 3.12 pyxrt
+- ryzenai/lib/libonnxruntime.so and ryzenai/include/onnxruntime/onnxruntime_cxx_api.h
+- config/bf16.json and any required runtime dependencies
 
-AGPLv3 + commercial dual-license — see [LICENSE](LICENSE) and [COMMERCIAL.md](COMMERCIAL.md).
-© 2026 Scott Boudreaux / Elyan Labs.
+```bash
+# export NPU_KIT_RYZEN_AI_ROOT=/path/to/runtime
+./install.sh --npu
+./npu-kit jobs
+./npu-kit tray
+```
+
+首次编译可能需要数分钟。安装器会测试描边、模糊、音频降噪和 BF16 人像分割，并检查 XRT 任务计数。采集、解码、缩放、合成和视线校正仍使用 CPU。其他硬件尚未验证。可用 `NPU_KIT_CPU_ONLY=1 ./npu-kit gui` 临时关闭 NPU 选项。
+
+## Virtual devices / 虚拟设备
+
+- **NPU Camera** requires v4l2loopback for your running kernel and access to /dev/video10. After installing the module package, run `sudo bash scripts/setup-camera.sh` once per boot or append `--persist` for automatic module loading. Review any existing loopback configuration first. Start output in the tray before selecting the camera in another app.
+- **NPU Mic** requires the NPU install, PipeWire with pipewire-pulse, pactl and parec. It creates a 48 kHz mono source using module-pipe-source while enabled. Choose a hardware input in the microphone tab. Run `./npu-kit mic-test` for a synthetic kernel test.
+- 腾讯会议 Linux Flatpak 测试中虚拟摄像头黑屏，可尝试托盘的「会议画面窗口」配合窗口共享。详见[兼容性说明](使用说明.md#腾讯会议兼容性)。退出托盘会停止两路输出。
+
+## Removal
+
+Disable login startup from the tray, stop and quit, then remove the npu-kit symlink, npu-linux-kit.desktop from the user applications directory and the checkout. Optional settings live under ~/.config/npu-linux-kit. If you enabled persistence with the helper, remove only its npu-camera.conf files in /etc/modules-load.d and /etc/modprobe.d and reboot.
+
+This fork retains the upstream AGPL-3.0-or-later license and [NOTICE](NOTICE). See [UPSTREAM.md](UPSTREAM.md) for the original project and its separate instructions.

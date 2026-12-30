@@ -21,32 +21,45 @@ import numpy as np, cv2
 
 MLIR_AIE = os.environ.get("MLIR_AIE_DIR", os.path.expanduser("~/open-xdna/mlir-aie"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import aie.iron as iron
-from blur_plane import blur_plane                    # custom clean NPU 3x3 blur kernel (blur3x3.cc)
 
 
 _plane_in = _plane_out = _plane_n = None
 def _blur_planes_npu(img, w, h, passes):
     """Blur each color channel (uint8 plane) with the custom blur3x3 NPU kernel, N passes."""
+    import aie.iron as iron
+    from blur_plane import blur_plane
+    from fixed_kernel import fixed_kernel
     global _plane_in, _plane_out, _plane_n
-    if _plane_n != w * h:
-        _plane_in = iron.tensor(np.zeros(w * h, np.uint8), dtype=np.uint8, device="npu")
-        _plane_out = iron.zeros(w * h, dtype=np.uint8, device="npu")
-        _plane_n = w * h
-    out = img.copy()
-    for c in range(3):
-        ch = np.ascontiguousarray(out[:, :, c])
-        for _ in range(passes):
-            _plane_in.numpy()[:] = ch.reshape(-1)
-            blur_plane(_plane_in, _plane_out, width=w, height=h)
-            ch = _plane_out.numpy().reshape(h, w).copy()
-        out[:, :, c] = ch
+    # Pack BGR planes in one dispatch. Replicate borders between channels.
+    n = 3 * (h + 2) * w
+    if _plane_n != n:
+        _plane_in = iron.zeros(n, dtype=np.uint8, device="npu")
+        _plane_out = iron.zeros(n, dtype=np.uint8, device="npu")
+        _plane_n = n
+    out = img
+    for _ in range(passes):
+        with _plane_in.overwrite() as data:
+            planes = data.reshape(3, h + 2, w)
+            planes[:, 1:-1] = out.transpose(2, 0, 1)
+            planes[:, 0] = planes[:, 1]
+            planes[:, -1] = planes[:, -2]
+        fixed_kernel(blur_plane, w, 3 * (h + 2), 2)(_plane_in, _plane_out)
+        out = _plane_out.numpy().reshape(3, h + 2, w)[:, 1:-1].transpose(1, 2, 0).copy()
     return out
 
 def npu_color_blur(bgr, W, H, passes=1, scale=4):
     """Clean color blur on the NPU. Real-time path: blur at reduced resolution (scale) then upscale —
     background bokeh is low-frequency, so a downscaled blur is visually ~identical and ~scale^2 faster.
     The blur itself is bit-clean (custom blur3x3 kernel: no rgba2gray round-trip, no speckle)."""
+    if scale == 4 and W == 1280 and H == 720 and passes > 1:
+        # Keep a single fixed NPU dispatch. Each low-res pixel covers a wider
+        # neighborhood at higher settings; padding replicates the image borders.
+        factor = (4, 5.5, 7, 8, 10, 12, 15, 18, 21, 24, 28, 32)[min(12, passes)-1]
+        w, h = round(W/factor), round(H/factor)
+        reduced = cv2.resize(bgr, (w,h), interpolation=cv2.INTER_AREA)
+        padded = cv2.copyMakeBorder(reduced,0,180-h,0,320-w,cv2.BORDER_REPLICATE)
+        filtered = _blur_planes_npu(padded,320,180,1)[:h,:w]
+        return cv2.resize(filtered, (W,H), interpolation=cv2.INTER_LINEAR)
     if scale > 1:
         w2 = max(64, ((W // scale) // 64) * 64)   # width must be a multiple of 64 (AIE granularity)
         h2 = max(2, ((H // scale) // 2) * 2)       # even height
@@ -54,6 +67,15 @@ def npu_color_blur(bgr, W, H, passes=1, scale=4):
         sb = _blur_planes_npu(small, w2, h2, passes)
         return cv2.resize(sb, (W, H), interpolation=cv2.INTER_LINEAR)
     return _blur_planes_npu(bgr, W, H, passes)
+
+
+def modnet_mask(bgr, W, H, seg):
+    kind, obj = seg
+    size = obj.size if kind == "ryzen" else 256
+    inp = cv2.cvtColor(cv2.resize(bgr, (size, size)), cv2.COLOR_BGR2RGB).astype(np.float32)
+    inp = ((inp / 255.0 - 0.5) / 0.5).transpose(2, 0, 1)[None]   # [-1,1], NCHW RGB
+    out = obj.predict(inp) if kind == "ryzen" else obj.run(None, {obj.get_inputs()[0].name: inp})[0][0, 0]
+    return (cv2.resize(out, (W, H)) > 0.5).astype(np.uint8)
 
 
 _mask_cache = {"m": None, "i": -1, "every": 3}
@@ -67,11 +89,9 @@ def get_mask(bgr, W, H, seg):
         res = obj.process(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         m = (res.segmentation_mask > 0.5).astype(np.uint8)
         return cv2.resize(m, (W, H), interpolation=cv2.INTER_NEAREST)
-    if kind == "onnx":                               # onnxruntime session (MODNet-style matte)
-        inp = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), (256, 256)).astype(np.float32)
-        inp = ((inp / 255.0 - 0.5) / 0.5).transpose(2, 0, 1)[None]   # [-1,1], NCHW RGB
-        out = obj.run(None, {obj.get_inputs()[0].name: inp})[0]
-        m = (cv2.resize(out[0, 0], (W, H)) > 0.5).astype(np.uint8); _mask_cache["m"] = m; return m
+    if kind in ("onnx","ryzen"):                               # onnxruntime session (MODNet-style matte)
+        _mask_cache["m"] = modnet_mask(bgr, W, H, seg)
+        return _mask_cache["m"]
     # placeholder: center ellipse (NOT real segmentation — demo stub)
     m = np.zeros((H, W), np.uint8)
     cv2.ellipse(m, (W // 2, H // 2), (W // 5, int(H * 0.45)), 0, 0, 360, 1, -1)
@@ -79,15 +99,19 @@ def get_mask(bgr, W, H, seg):
 
 
 def load_seg(onnx_path=None):
-    try:
-        import mediapipe as mp
-        return ("mediapipe", mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=1))
-    except Exception:
-        pass
+    if not onnx_path:
+        try:
+            import mediapipe as mp
+            return ("mediapipe", mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=1))
+        except Exception:
+            pass
     if onnx_path and os.path.exists(onnx_path):
         try:
             import onnxruntime as ort
-            return ("onnx", ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"]))
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 4
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            return ("onnx", ort.InferenceSession(onnx_path, options, providers=["CPUExecutionProvider"]))
         except Exception as e:
             print(f"  [seg] onnxruntime load failed: {e}")
     print("  [seg] no mediapipe/onnx — using CENTER-ELLIPSE PLACEHOLDER (not real segmentation)")
@@ -95,18 +119,20 @@ def load_seg(onnx_path=None):
 
 
 def background_blur(bgr, W, H, in_t, b_t, out_t, seg, passes, npu_blur=False):
-    mask = get_mask(bgr, W, H, seg)                          # CPU segmentation
+    return composite(bgr, W, H, get_mask(bgr, W, H, seg), passes, npu_blur)
+
+
+def composite(bgr, W, H, mask, passes, npu_blur):
     if npu_blur:
-        # EXPERIMENTAL: NPU color multi-pass blur. Known quality issues (fixed-point: the
-        # filter2d int16->int8 coeff truncation + multi-pass gain compounding → artifacts /
-        # saturation). Needs a purpose-built unity-gain NPU blur kernel. Not production-ready.
         blurred = npu_color_blur(bgr, W, H, passes, _NPU_SCALE)
     else:
-        # Default: strong CPU Gaussian (clean bokeh). The NPU's proven role here is the edge
-        # effect; a clean NPU blur is WIP (see npu_blur above).
-        blurred = cv2.GaussianBlur(bgr, (0, 0), sigmaX=8 + 2 * passes)
-    m3 = cv2.GaussianBlur(mask.astype(np.float32), (7, 7), 0)[:, :, None]   # feather mask edges
-    return (bgr * m3 + blurred * (1 - m3)).astype(np.uint8)
+        if passes <= 4:
+            blurred = cv2.GaussianBlur(bgr, (0, 0), sigmaX=8 + 2 * passes)
+        else:
+            small = cv2.resize(bgr, (W//4, H//4), interpolation=cv2.INTER_AREA)
+            blurred = cv2.resize(cv2.GaussianBlur(small, (0,0), sigmaX=passes), (W,H))
+    alpha = cv2.GaussianBlur(mask.astype(np.float32), (7, 7), 0)
+    return cv2.blendLinear(bgr, blurred, alpha, 1.0 - alpha)
 
 
 def main():
@@ -125,10 +151,7 @@ def main():
     W, H = opts.width, opts.height
     global _NPU_SCALE; _NPU_SCALE = opts.npu_scale
     seg = load_seg(opts.onnx)
-    ts = W * H * 4
-    in_t = iron.tensor(np.zeros(ts, np.int8), dtype=np.int8, device="npu")
-    b_t = iron.zeros(16 * 16, dtype=np.int32, device="npu")
-    out_t = iron.zeros(ts, dtype=np.int8, device="npu")
+    in_t = b_t = out_t = None
 
     if opts.image:                                           # still-image test path
         img = cv2.resize(cv2.imread(opts.image), (W, H))

@@ -14,3 +14,7 @@ Commercial licensing
 The copyleft terms above are not the only option. If they do not suit your
 use, a separate commercial licence is available from the copyright holder.
 Contact: scott@elyanlabs.ai
+
+Modified by ifloppy on 2026-12-30. This fork adds Linux desktop and tray
+controls, camera effects, AMD model execution, microphone processing,
+virtual device support, installation scripts and tests.

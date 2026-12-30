@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -eo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+cmd=${1:-help}
+shift || true
+if [[ "$cmd" == cameras || "$cmd" == choose ]]; then
+  options=()
+  for node in /sys/class/video4linux/video*; do
+    [[ -r "$node/name" ]] || continue
+    device="/dev/${node##*/}"
+    caps=$(LC_ALL=C v4l2-ctl -d "$device" -D 2>/dev/null) || continue
+    [[ "${caps##*Device Caps}" == *"Video Capture"* ]] || continue
+    name=$(<"$node/name")
+    [[ "$name" != "NPU Camera"* ]] || continue
+    options+=("$device" "$name  ($device)")
+    if [[ "$cmd" == cameras ]]; then printf '%s  %s\n' "$device" "$name"; fi
+  done
+  if (( ! ${#options[@]} )); then
+    if [[ "$cmd" == choose ]]; then kdialog --error "没有找到可用摄像头"; fi
+    echo "没有找到可用摄像头" >&2
+    exit 1
+  fi
+  [[ "$cmd" == cameras ]] && exit 0
+  selected=$(kdialog --title "NPU Camera" --menu "选择输入摄像头" "${options[@]}") || exit 0
+  [[ -n "$selected" ]] || exit 0
+  cmd=preview
+  set -- "$@" --device "$selected"
+fi
+source env-cachyos.sh
+if [[ ! -x "$VIRTUAL_ENV/bin/python" ]]; then echo "Run ./install.sh first" >&2; exit 1; fi
+case "$cmd" in
+  mic) export PYTHONPATH="$PWD/camera:$PYTHONPATH"; exec python -u audio/mic.py "$@" ;;
+  mic-test) export PYTHONPATH="$PWD/camera:$PYTHONPATH"; exec python -u audio/denoise.py ;;
+  gui) exec python -u camera/gui.py "$@" ;;
+  tray) exec python -u camera/gui.py --tray ;;
+  check-seg) exec python -u camera/check_seg.py "$@" ;;
+  jobs) exec xrt-smi examine -d "${NPU_KIT_BDF:-0}" -r aie-partitions "$@" ;;
+  info) exec xrt-smi examine "$@" ;;
+  fps) exec python -u camera/npu_camera_fps.py "$@" ;;
+  preview|test|virtual) exec python -u camera/live.py "$cmd" "$@" ;;
+  *) echo 'npu-kit gui      Qt 控制面板
+npu-kit tray     仅显示托盘，摄像头和麦克风默认关闭
+npu-kit mic-test  合成噪声自检，不打开麦克风
+npu-kit mic <输入源名称> [1-100]  开启 NPU Mic，按 Ctrl+C 退出
+npu-kit cameras  列出摄像头
+npu-kit choose [lite|ryzen|blur|edge|cpu]  选择摄像头并预览
+npu-kit check-seg [256|128]   单独验证 MODNet 分割
+npu-kit jobs     查看 NPU 任务
+npu-kit info     查看 NPU
+npu-kit fps      NPU 边缘特效基准
+npu-kit test     合成画面自检，不开摄像头
+npu-kit preview [lite|ryzen|blur|edge|cpu]    实时预览，按 q 退出，可加 --device 设备路径
+npu-kit virtual [lite|ryzen|blur|edge|cpu]    输出到 /dev/video10，按 Ctrl+C 退出
+已配置 AMD 模型时默认 ryzen，否则使用 CPU。lite 为 128 实验版，可能漏人。
+blur 使用 CPU 分割和 NPU 模糊，edge 使用 NPU 描边，cpu 全程使用 CPU。' ;;
+esac

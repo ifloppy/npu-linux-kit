@@ -9,3 +9,11 @@ bgblur_*.png
 *.onnx
 _*.png
 _*.py
+
+# Local runtimes, downloaded assets, compiled models and test outputs
+/.local/
+*.whl
+*.rai
+*.task
+*.log
+/original-*-signature.txt
