@@ -3,6 +3,7 @@ set -eo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 cmd=${1:-help}
 shift || true
+if [[ "$cmd" == meeting ]]; then exec bash scripts/browser-test.sh --meeting; fi
 if [[ "$cmd" == browser-test ]]; then exec bash scripts/browser-test.sh; fi
 if [[ "$cmd" == cameras || "$cmd" == choose ]]; then
   options=()
@@ -41,6 +42,7 @@ case "$cmd" in
   preview|test|virtual) exec python -u camera/live.py "$cmd" "$@" ;;
   *) echo 'npu-kit gui      Qt 控制面板
 npu-kit tray     仅显示托盘，摄像头和麦克风默认关闭
+npu-kit meeting       启动独立 Firefox 会议窗口（联网，仅显示虚拟摄像头）
 npu-kit browser-test  用临时 Firefox 窗口测试已开启的虚拟摄像头（Wayland）
 npu-kit mic-test  合成噪声自检，不打开麦克风
 npu-kit mic <输入源名称> [1-100]  开启 NPU Mic，按 Ctrl+C 退出

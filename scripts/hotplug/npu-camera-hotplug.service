@@ -1,0 +1,23 @@
+[Unit]
+Description=NPU Camera device change notifications for Firefox
+After=systemd-udevd.service
+
+[Service]
+ExecStart=/usr/bin/python3 -IS /usr/local/libexec/npu-camera-hotplug.py
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/dev
+ReadWritePaths=/dev/v4l/by-path
+ExecStartPre=+/usr/bin/mkdir -p /dev/v4l/by-path
+
+[Install]
+WantedBy=multi-user.target

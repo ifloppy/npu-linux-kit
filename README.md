@@ -47,3 +47,7 @@ Tested locally on CachyOS with Ryzen AI 9 H 365 (XDNA2). Requires the amdxdna dr
 Disable login startup from the tray, stop and quit, then remove the npu-kit symlink, npu-linux-kit.desktop from the user applications directory and the checkout. Optional settings live under ~/.config/npu-linux-kit. If you enabled persistence with the helper, remove only its npu-camera.conf files in /etc/modules-load.d and /etc/modprobe.d and reboot.
 
 This fork retains the upstream AGPL-3.0-or-later license and [NOTICE](NOTICE). See [UPSTREAM.md](UPSTREAM.md) for the original project and its separate instructions.
+
+### Firefox meetings
+
+On Wayland, start virtual output and run `./npu-kit meeting` for a disposable, networked Firefox session with only the virtual camera and normal PulseAudio access. Paste the meeting URL in that window. This requires Firefox, bubblewrap, dbus-run-session and v4l-utils. For a network-isolated video test use `./npu-kit browser-test`. See [Firefox troubleshooting](使用说明.md#网页会议中摄像头消失) for the optional systemd hotplug helper.
