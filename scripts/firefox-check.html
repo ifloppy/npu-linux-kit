@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:">
+<title>Firefox 摄像头列表检查</title>
+<style>body{background:#101b2c;color:#ecf5ff;font:18px/1.6 system-ui;margin:6vh auto;width:min(90%,880px)}button{background:#78e6cf;border:0;padding:12px 20px;font:bold 17px system-ui;border-radius:8px}video{display:block;width:100%;max-height:48vh;margin-top:1em}p{color:#c6d6e8}</style>
+<h1>Firefox 摄像头列表检查</h1>
+<p>这里使用当前浏览器的摄像头列表，不指定分辨率、帧率或设备。点击下方按钮后展开 Firefox 的摄像头菜单。如果有 NPU Camera，请选它并允许。如果只有内置摄像头，请点阻止。</p>
+<button>检查摄像头列表</button>
+<p id="info">仅在本地运行，不联网、不录制、不使用麦克风。</p>
+<video muted autoplay playsinline></video>
+<script>
+const b=document.querySelector('button'),v=document.querySelector('video'),info=document.querySelector('#info')
+function stop(){
+  v.srcObject?.getTracks().forEach(t=>t.stop())
+  v.srcObject=null
+  info.textContent='预览已停止'
+  b.textContent='检查摄像头列表'
+}
+b.onclick=async()=>{
+ if(v.srcObject){stop();return}
+ b.disabled=true
+ try{
+  v.srcObject=await navigator.mediaDevices.getUserMedia({video:true,audio:false})
+  const t=v.srcObject.getVideoTracks()[0]
+  if(!t.label.includes('NPU Camera')){stop();info.textContent='已关闭其他摄像头，请选择 NPU Camera。';return}
+  t.onended=stop
+  await v.play()
+  info.textContent=t.label+' · '+v.videoWidth+' × '+v.videoHeight
+  b.textContent='停止预览'
+ }catch(e){stop();info.textContent=e.name+' · '+e.message}
+ finally{b.disabled=false}
+}
+window.addEventListener('pagehide',stop)
+</script></html>
